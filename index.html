@@ -309,7 +309,7 @@
   <label class="f">TRIGGERS</label>
   <div class="chips" id="fTriggers"></div>
 
-  <label class="f">MEDICATION TAKEN</label>
+  <label class="f">MEDICATION TAKEN · tap again for ×2 ×3, again to clear</label>
   <div class="chips" id="fMeds"></div>
 
   <label class="f" id="lHelped">DID THE MEDS HELP?</label>
@@ -413,6 +413,7 @@ function sevInk(sev){
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function sorted(){ return db.entries.slice().sort((a,b)=> a.dt<b.dt?1:-1); }
+function medNames(e){ return e.meds.map(m => m + (e.medCounts && e.medCounts[m]>1 ? " ×"+e.medCounts[m] : "")); }
 
 /* ------------------------ tabs ------------------------ */
 document.querySelectorAll("nav button").forEach(b=>{
@@ -506,6 +507,28 @@ function fillDayTime(){
     timeSel.add(new Option(fmtWhen(fState.dt).split("· ")[1], curTime), 0);
   timeSel.value = curTime;
 }
+/* med chips cycle: off → ×1 → ×2 → ×3 → off */
+function medRow(items){
+  const el = $("fMeds"); el.innerHTML="";
+  items.forEach(name=>{
+    const n = fState.medCounts[name]||0;
+    const c = document.createElement("button");
+    c.type="button"; c.className="chip"+(n?" on":"");
+    c.textContent = name + (n>1? " ×"+n : "");
+    c.onclick = ()=>{
+      const next = (n+1)%4;
+      if(next) fState.medCounts[name]=next; else delete fState.medCounts[name];
+      medRow(items);
+    };
+    el.appendChild(c);
+  });
+  const a = document.createElement("button");
+  a.type="button"; a.className="chip add"; a.textContent="+ add";
+  a.onclick = ()=>{
+    const t = prompt("New medication:"); if(t && t.trim()){ db.customMeds.push(t.trim()); save(); drawSheet(); }
+  };
+  el.appendChild(a);
+}
 function drawSheet(){
   kindRow();
   fillDayTime();
@@ -518,9 +541,7 @@ function drawSheet(){
   chipRow($("fTriggers"), uniq(triggers(), fState.triggers), fState.triggers, true, ()=>{
     const t = prompt("New trigger:"); if(t && t.trim()){ db.customTriggers.push(t.trim()); save(); drawSheet(); }
   });
-  chipRow($("fMeds"), uniq(meds(), fState.meds), fState.meds, true, ()=>{
-    const t = prompt("New medication:"); if(t && t.trim()){ db.customMeds.push(t.trim()); save(); drawSheet(); }
-  });
+  medRow(uniq(meds(), Object.keys(fState.medCounts)));
   chipRow($("fHelped"), HELPED, fState.helpedArr, false);
   $("fDur").value = fState.dur ?? "";
   $("fNotes").value = fState.notes || "";
@@ -529,11 +550,13 @@ function openSheet(entry, kind){
   editingId = entry ? entry.id : null;
   fState = entry
     ? {dt:entry.dt, kind:kindOf(entry), sev:entry.sev, symptoms:(entry.symptoms||[]).slice(),
-       triggers:entry.triggers.slice(), meds:entry.meds.slice(),
+       triggers:entry.triggers.slice(),
+       medCounts: entry.medCounts ? {...entry.medCounts}
+                : Object.fromEntries(entry.meds.map(m=>[m,1])),
        helpedArr: entry.helped?[entry.helped]:[], dur:entry.dur, notes:entry.notes}
     : {dt:localISO(nearest15(new Date())), kind:kind||"migraine", sev:5,
        symptoms:kind==="warning"?["Teary eye"]:[],
-       triggers:[], meds:[], helpedArr:[], dur:null, notes:""};
+       triggers:[], medCounts:{}, helpedArr:[], dur:null, notes:""};
   $("sheetTitle").textContent = entry ? "Edit entry" : kind==="warning" ? "Log an early sign" : "Log a migraine";
   $("deleteBtn").style.display = entry ? "" : "none";
   drawSheet();
@@ -555,8 +578,9 @@ $("saveBtn").onclick = ()=>{
     sev: fState.kind==="warning"? null : (fState.sev||5),
     symptoms: fState.symptoms,
     triggers: fState.triggers,
-    meds: fState.meds,
-    helped: fState.meds.length ? (fState.helpedArr[0]||null) : null,
+    meds: Object.keys(fState.medCounts),
+    medCounts: fState.medCounts,
+    helped: Object.keys(fState.medCounts).length ? (fState.helpedArr[0]||null) : null,
     dur: $("fDur").value===""? null : Math.max(0,parseFloat($("fDur").value)),
     notes: $("fNotes").value.trim()
   };
@@ -605,7 +629,7 @@ function entryCard(e){
   const d = document.createElement("div");
   d.className="entry"; d.style.padding="9px 0";
   const trig = e.triggers.length? e.triggers.join(", ") : "no triggers noted";
-  const med = e.meds.length? e.meds.join(", ") + (e.helped? ({yes:" · helped",partial:" · helped a little",no:" · didn't help"}[e.helped]) : "") : "no meds";
+  const med = e.meds.length? medNames(e).join(", ") + (e.helped? ({yes:" · helped",partial:" · helped a little",no:" · didn't help"}[e.helped]) : "") : "no meds";
   const kl = kindLabel(e);
   const sym = (e.symptoms||[]).length? esc(e.symptoms.join(", "))+"<br>" : "";
   const dot = kindOf(e)==="warning"
@@ -971,7 +995,7 @@ $("csvBtn").onclick = ()=>{
       d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate()),
       pad(d.getHours())+":"+pad(d.getMinutes()),
       TYPE_CSV[kindOf(e)],
-      e.sev??"", e.dur??"", (e.symptoms||[]).join("; "), e.triggers.join("; "), e.meds.join("; "),
+      e.sev??"", e.dur??"", (e.symptoms||[]).join("; "), e.triggers.join("; "), medNames(e).join("; "),
       e.helped??"", e.notes||""
     ]);
   });
