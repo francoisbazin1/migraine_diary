@@ -309,7 +309,7 @@
   <label class="f">TRIGGERS</label>
   <div class="chips" id="fTriggers"></div>
 
-  <label class="f">MEDICATION TAKEN · tap again for ×2 ×3, again to clear</label>
+  <label class="f">MEDICATION TAKEN · tap again for ×2…×6, again to clear</label>
   <div class="chips" id="fMeds"></div>
 
   <label class="f" id="lHelped">DID THE MEDS HELP?</label>
@@ -516,7 +516,7 @@ function medRow(items){
     c.type="button"; c.className="chip"+(n?" on":"");
     c.textContent = name + (n>1? " ×"+n : "");
     c.onclick = ()=>{
-      const next = (n+1)%4;
+      const next = (n+1)%7;
       if(next) fState.medCounts[name]=next; else delete fState.medCounts[name];
       medRow(items);
     };
