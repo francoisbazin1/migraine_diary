@@ -269,11 +269,12 @@
       <h2>FOR THE NEUROLOGIST</h2>
       <div class="exportrow">
         <button class="ghostbtn" id="csvBtn">⬇ CSV report</button>
+        <button class="ghostbtn" id="shareBtn">📤 Share backup</button>
         <button class="ghostbtn" id="jsonBtn">⬇ Backup</button>
         <button class="ghostbtn" id="importBtn">⬆ Restore</button>
       </div>
       <input type="file" id="importFile" accept=".json" hidden>
-      <div class="hint">CSV opens in Excel — one row per migraine with date, time, severity, duration, triggers, meds and notes. Backup saves everything; Restore loads it on a new phone.</div>
+      <div class="hint">CSV opens in Excel — one row per migraine. <b>Share backup</b> sends the full diary to your email (or Drive/WhatsApp) so a lost phone loses nothing; Restore loads it on a new phone. <span id="lastBackup"></span></div>
     </div>
   </section>
 </main>
@@ -1005,7 +1006,26 @@ $("csvBtn").onclick = ()=>{
   }).join(",")).join("\r\n");
   download((db.name? db.name.toLowerCase()+"-":"")+"migraine-report.csv", "﻿"+csv, "text/csv");
 };
-$("jsonBtn").onclick = ()=> download((db.name? db.name.toLowerCase()+"-":"")+"migraine-backup.json", JSON.stringify(db,null,1), "application/json");
+function backupName(){ return (db.name? db.name.toLowerCase()+"-":"")+"migraine-backup.json"; }
+function markBackedUp(){ db.lastBackup = new Date().toISOString().slice(0,10); save(); showLastBackup(); }
+function showLastBackup(){
+  const el = $("lastBackup"); if(!el) return;
+  if(!db.entries.length){ el.textContent=""; return; }
+  if(!db.lastBackup){ el.textContent = "No backup yet."; return; }
+  const days = Math.floor((new Date() - new Date(db.lastBackup))/86400000);
+  el.textContent = "Last backup: " + (days<=0? "today" : days+" day"+(days===1?"":"s")+" ago") + (days>30? " ⚠️":"");
+}
+$("jsonBtn").onclick = ()=>{ download(backupName(), JSON.stringify(db,null,1), "application/json"); markBackedUp(); };
+$("shareBtn").onclick = async ()=>{
+  const file = new File([JSON.stringify(db,null,1)], backupName(), {type:"application/json"});
+  if(navigator.canShare && navigator.canShare({files:[file]})){
+    try{ await navigator.share({files:[file], title:"Migraine diary backup"}); markBackedUp(); }
+    catch(e){ /* user cancelled the share sheet */ }
+  }else{
+    download(backupName(), JSON.stringify(db,null,1), "application/json"); markBackedUp();
+    alert("Sharing isn't available in this browser, so the backup was downloaded instead — attach it to an email to keep it safe.");
+  }
+};
 $("importBtn").onclick = ()=> $("importFile").click();
 $("importFile").onchange = ev=>{
   const f = ev.target.files[0]; if(!f) return;
@@ -1024,7 +1044,7 @@ $("importFile").onchange = ev=>{
 };
 
 /* ------------------------ render ------------------------ */
-function renderTrends(){ renderInsights(); chartMonthly(); chartSeverity(); chartSymptoms(); chartTriggers(); chartTod(); }
+function renderTrends(){ renderInsights(); chartMonthly(); chartSeverity(); chartSymptoms(); chartTriggers(); chartTod(); showLastBackup(); }
 function renderAll(){ renderHome(); renderHistory(); renderTrends(); }
 renderAll();
 
