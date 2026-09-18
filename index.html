@@ -238,9 +238,13 @@
     <div class="card hero">
       <div class="big" id="daysSince">–</div>
       <div class="unit" id="daysSinceLabel">days migraine-free</div>
+      <div class="unit" id="vertSince" style="margin-top:10px"></div>
     </div>
     <button class="bigbtn" id="logBtn">+ &nbsp;Log a migraine</button>
-    <button class="ghostbtn" id="warnBtn" style="width:100%;margin:-8px 0 18px">👁️ &nbsp;Log an early sign</button>
+    <div style="display:flex;gap:10px;margin:-8px 0 18px">
+      <button class="ghostbtn" id="vertBtn" style="flex:1;padding:15px 8px">🌀 Log vertigo</button>
+      <button class="ghostbtn" id="warnBtn" style="flex:1;padding:15px 8px">👁️ Early sign</button>
+    </div>
     <div class="statrow">
       <div class="card stat"><div class="v" id="stMonth">0</div><div class="l">this month</div></div>
       <div class="card stat"><div class="v" id="stAvgSev">–</div><div class="l">avg severity</div></div>
@@ -262,6 +266,7 @@
     <div class="card"><h2>INSIGHTS</h2><div id="insightsList"></div></div>
     <div class="card"><h2>PER MONTH</h2><div id="chMonthly"></div></div>
     <div class="card"><h2>SEVERITY · LAST 90 DAYS</h2><div id="chSeverity"></div></div>
+    <div class="card"><h2>VERTIGO · PER MONTH</h2><div id="chVertigo"></div></div>
     <div class="card"><h2>SYMPTOMS · SHARE OF ATTACKS</h2><div id="chSymptoms"></div></div>
     <div class="card"><h2>TRIGGERS · SHARE OF ATTACKS</h2><div id="chTriggers"></div></div>
     <div class="card"><h2>TIME OF DAY</h2><div id="chTod"></div></div>
@@ -336,17 +341,19 @@
 /* ------------------------ state ------------------------ */
 const KEY = "migraine.diary.v1";
 const BASE_TRIGGERS = ["Neck pain","Exercise","Heat","Stress","Poor sleep","Dehydration","Screens","Hormonal","Skipped meal","Weather change"];
-const BASE_SYMPTOMS = ["Teary eye","Aura","Light sensitivity","Noise sensitivity","Nausea","Vomiting","Neck pain"];
-const BASE_MEDS = ["Panadol Extra","Nurofen","Nurtec","Arthrexin","Metoclopramide","Ondansetron"];
+const BASE_SYMPTOMS = ["Teary eye","Neck pain","Spinning","Unsteady","Aura","Light sensitivity","Noise sensitivity","Nausea","Vomiting"];
+const BASE_MEDS = ["Panadol Extra","Nurofen","Nurtec","Arthrexin","Stemetil","Metoclopramide","Ondansetron"];
 const HELPED = [["yes","Yes"],["partial","A little"],["no","No"]];
-const KINDS = [["migraine","Migraine"],["headache","Headache"],["escalated","Headache → Migraine"],["warning","Early sign"]];
+const KINDS = [["migraine","Migraine"],["headache","Headache"],["escalated","Headache → Migraine"],["vertigo","Vertigo"],["warning","Early sign"]];
 /* entries without a kind (logged before this feature) are migraines */
 const kindOf = e => e.kind || "migraine";
 const isMig = e => { const k = kindOf(e); return k==="migraine" || k==="escalated"; };
-const isAttack = e => kindOf(e) !== "warning";   /* migraines + headaches; early signs excluded */
+const isHM = e => { const k = kindOf(e); return k==="migraine" || k==="escalated" || k==="headache"; };
+const isVert = e => kindOf(e)==="vertigo";
+const isAttack = e => kindOf(e) !== "warning";   /* migraines, headaches, vertigo; early signs excluded */
 function kindLabel(e){
   const k = kindOf(e);
-  return k==="headache" ? "Headache" : k==="escalated" ? "Headache → migraine" : k==="warning" ? "Early sign" : null;
+  return k==="headache" ? "Headache" : k==="escalated" ? "Headache → migraine" : k==="warning" ? "Early sign" : k==="vertigo" ? "Vertigo" : null;
 }
 
 let db = load();
@@ -556,9 +563,9 @@ function openSheet(entry, kind){
                 : Object.fromEntries(entry.meds.map(m=>[m,1])),
        helpedArr: entry.helped?[entry.helped]:[], dur:entry.dur, notes:entry.notes}
     : {dt:localISO(nearest15(new Date())), kind:kind||"migraine", sev:5,
-       symptoms:kind==="warning"?["Teary eye"]:[],
+       symptoms:kind==="vertigo"?["Spinning"]:[],
        triggers:[], medCounts:{}, helpedArr:[], dur:null, notes:""};
-  $("sheetTitle").textContent = entry ? "Edit entry" : kind==="warning" ? "Log an early sign" : "Log a migraine";
+  $("sheetTitle").textContent = entry ? "Edit entry" : kind==="warning" ? "Log an early sign" : kind==="vertigo" ? "Log vertigo" : "Log a migraine";
   $("deleteBtn").style.display = entry ? "" : "none";
   drawSheet();
   $("scrim").classList.add("open"); $("sheet").classList.add("open");
@@ -566,6 +573,7 @@ function openSheet(entry, kind){
 function closeSheet(){ $("scrim").classList.remove("open"); $("sheet").classList.remove("open"); }
 $("logBtn").onclick = ()=>openSheet(null);
 $("warnBtn").onclick = ()=>openSheet(null, "warning");
+$("vertBtn").onclick = ()=>openSheet(null, "vertigo");
 $("cancelBtn").onclick = closeSheet;
 $("scrim").onclick = closeSheet;
 $("saveBtn").onclick = ()=>{
@@ -611,6 +619,11 @@ function renderHome(){
     $("daysSince").textContent = "♡";
     $("daysSinceLabel").textContent = "no migraines logged yet";
   }
+  const verts = es.filter(isVert);
+  if(verts.length){
+    const vd = Math.floor((now - parseDT(verts[0].dt))/86400000);
+    $("vertSince").textContent = "🌀 " + (vd<=0? "vertigo today" : vd+" day"+(vd===1?"":"s")+" since vertigo");
+  }else $("vertSince").textContent = "";
   const mNow = migs.filter(e=>{const d=parseDT(e.dt); return d.getMonth()===now.getMonth() && d.getFullYear()===now.getFullYear();});
   $("stMonth").textContent = mNow.length;
   $("stAvgSev").textContent = migs.length? (migs.reduce((s,e)=>s+e.sev,0)/migs.length).toFixed(1) : "–";
@@ -635,6 +648,8 @@ function entryCard(e){
   const sym = (e.symptoms||[]).length? esc(e.symptoms.join(", "))+"<br>" : "";
   const dot = kindOf(e)==="warning"
     ? '<div class="sevdot" style="background:var(--chip);color:var(--chip-ink)">👁</div>'
+    : kindOf(e)==="vertigo"
+    ? '<div class="sevdot" style="border-radius:50%;background:'+sevColor(e.sev)+';color:'+sevInk(e.sev)+'">'+e.sev+'</div>'
     : kindOf(e)==="headache"
     ? '<div class="sevdot hd" style="color:'+sevColor(e.sev)+'">'+e.sev+'</div>'
     : '<div class="sevdot" style="background:'+sevColor(e.sev)+';color:'+sevInk(e.sev)+'">'+e.sev+'</div>';
@@ -706,7 +721,7 @@ function chartMonthly(){
     const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
     buckets.push({y:d.getFullYear(), m:d.getMonth(), mig:0, hd:0});
   }
-  db.entries.filter(isAttack).forEach(e=>{
+  db.entries.filter(isHM).forEach(e=>{
     const d = parseDT(e.dt);
     const b = buckets.find(b=>b.y===d.getFullYear() && b.m===d.getMonth());
     if(b) isMig(e)? b.mig++ : b.hd++;
@@ -767,7 +782,7 @@ function chartSeverity(){
   const el = $("chSeverity");
   const now = new Date();
   const from = new Date(now); from.setDate(from.getDate()-90);
-  const es = db.entries.filter(isAttack).filter(e=>parseDT(e.dt)>=from).sort((a,b)=>a.dt<b.dt?-1:1);
+  const es = db.entries.filter(isHM).filter(e=>parseDT(e.dt)>=from).sort((a,b)=>a.dt<b.dt?-1:1);
   if(!es.length) return emptyViz(el,"No migraines in the last 90 days 🎉");
   const W=340,H=170, pl=22,pr=10,pt=12,pb=22;
   const s = baseSvg(W,H);
@@ -811,6 +826,47 @@ function chartSeverity(){
     el.appendChild(lg);
   }
   el.appendChild(s);
+}
+
+/* vertigo episodes per month — last 12 months */
+function chartVertigo(){
+  const el = $("chVertigo");
+  const vs = db.entries.filter(isVert);
+  if(!vs.length) return emptyViz(el,"Tap “Log vertigo” when an episode starts.");
+  const now = new Date();
+  const buckets = [];
+  for(let i=11;i>=0;i--){
+    const d = new Date(now.getFullYear(), now.getMonth()-i, 1);
+    buckets.push({y:d.getFullYear(), m:d.getMonth(), n:0});
+  }
+  vs.forEach(e=>{
+    const d = parseDT(e.dt);
+    const b = buckets.find(b=>b.y===d.getFullYear() && b.m===d.getMonth());
+    if(b) b.n++;
+  });
+  const W=340,H=150, pl=8,pr=8,pt=18,pb=22;
+  const max = Math.max(4, ...buckets.map(b=>b.n));
+  const s = baseSvg(W,H);
+  const step=(W-pl-pr)/12, bw=Math.min(18,step-6), y0=H-pb;
+  s.appendChild(svgEl("line",{x1:pl,x2:W-pr,y1:y0,y2:y0,stroke:css("--baseline"),"stroke-width":1}));
+  buckets.forEach((b,i)=>{
+    const x = pl+step*i+(step-bw)/2;
+    if(b.n){
+      const bh = Math.max(3,(b.n/max)*(H-pt-pb)), r=Math.min(4,bh);
+      const p = svgEl("path",{d:
+        "M"+x+" "+y0+" V"+(y0-bh+r)+" Q"+x+" "+(y0-bh)+" "+(x+r)+" "+(y0-bh)+
+        " H"+(x+bw-r)+" Q"+(x+bw)+" "+(y0-bh)+" "+(x+bw)+" "+(y0-bh+r)+" V"+y0+" Z",
+        fill:css("--series")});
+      p.style.cursor="pointer";
+      p.addEventListener("click",ev=>{ev.stopPropagation();showTT("<b>"+MONTHS[b.m]+" "+b.y+"</b><br>"+b.n+" vertigo episode"+(b.n!==1?"s":""),ev.clientX,ev.clientY);});
+      s.appendChild(p);
+      const cap = svgEl("text",{x:x+bw/2,y:y0-bh-5,"text-anchor":"middle","font-size":10,fill:css("--ink2")});
+      cap.textContent=b.n; s.appendChild(cap);
+    }
+    const l = svgEl("text",{x:x+bw/2,y:H-7,"text-anchor":"middle","font-size":9.5,fill:css("--muted")});
+    l.textContent=MONTHS[b.m][0]; s.appendChild(l);
+  });
+  el.innerHTML=""; el.appendChild(s);
 }
 
 /* symptom frequency — horizontal bars, top 6 */
@@ -893,28 +949,68 @@ function chartTod(){
 /* ------------------------ insights ------------------------ */
 function renderInsights(){
   const el = $("insightsList"); el.innerHTML="";
-  const es = db.entries.filter(isAttack);
+  const es = db.entries.filter(isHM);
   const items = [];
-  /* early-warning pattern: did a migraine follow within 24h? */
-  {
-    const ws = db.entries.filter(e=>kindOf(e)==="warning");
-    if(ws.length>=3){
-      const migs = db.entries.filter(isMig);
-      const leads = [];
-      let followed = 0;
-      ws.forEach(w=>{
-        const t = parseDT(w.dt).getTime();
-        const gaps = migs.map(m=>parseDT(m.dt).getTime()-t).filter(g=>g>=0 && g<=86400000).sort((a,b)=>a-b);
-        if(gaps.length){ followed++; leads.push(gaps[0]/3600000); }
-      });
-      let tx = "Of <b>"+ws.length+"</b> early signs, <b>"+followed+"</b> ("+Math.round(100*followed/ws.length)+"%) were followed by a migraine within 24h";
-      if(leads.length>=2){
-        leads.sort((a,b)=>a-b);
-        const med = leads[Math.floor(leads.length/2)];
-        tx += " — typical warning ~<b>"+(med<1? Math.round(med*60)+" min" : med.toFixed(1)+"h")+"</b>";
-      }
-      items.push(["👁️", tx]);
-    }
+  const DAY = 86400000;
+  const tOf = e => parseDT(e.dt).getTime();
+  const hrs = h => h<1? Math.round(h*60)+" min" : h.toFixed(1)+"h";
+  const median = a => { const b=a.slice().sort((x,y)=>x-y); return b[Math.floor(b.length/2)]; };
+  /* hours from t to the first entry in `list` starting within the next 24h, or null */
+  const leadTo = (t, list) => {
+    const g = list.map(x=>tOf(x)-t).filter(g=>g>0 && g<=DAY).sort((a,b)=>a-b);
+    return g.length? g[0]/3600000 : null;
+  };
+  const ws = db.entries.filter(e=>kindOf(e)==="warning");
+  const migs = db.entries.filter(isMig);
+  const verts = db.entries.filter(isVert);
+  /* early signs: followed by a migraine or vertigo within 24h? */
+  if(ws.length>=3){
+    const leads = []; let fm = 0, fv = 0, any = 0;
+    ws.forEach(w=>{
+      const t = tOf(w), lm = leadTo(t, migs), lv = leadTo(t, verts);
+      if(lm!=null) fm++;
+      if(lv!=null) fv++;
+      if(lm!=null || lv!=null){ any++; leads.push(Math.min(lm??99, lv??99)); }
+    });
+    let tx = "Of <b>"+ws.length+"</b> early signs, <b>"+any+"</b> ("+Math.round(100*any/ws.length)+"%) were followed within 24h by "+
+      (verts.length? "a migraine ("+fm+") or vertigo ("+fv+")" : "a migraine");
+    if(leads.length>=2) tx += " — typical warning ~<b>"+hrs(median(leads))+"</b>";
+    items.push(["👁️", tx]);
+    /* per sign, e.g. neck pain → vertigo */
+    const signs = {};
+    ws.forEach(w=>(w.symptoms||[]).forEach(s=>(signs[s]=signs[s]||[]).push(w)));
+    Object.entries(signs).filter(([,l])=>l.length>=3).sort((a,b)=>b[1].length-a[1].length).slice(0,3).forEach(([s,l])=>{
+      const vl = l.map(w=>leadTo(tOf(w), verts)).filter(x=>x!=null);
+      const ml = l.map(w=>leadTo(tOf(w), migs)).filter(x=>x!=null);
+      const parts = [];
+      if(verts.length) parts.push("vertigo <b>"+vl.length+" of "+l.length+"</b> times"+(vl.length>=2? " (~"+hrs(median(vl))+" later)":""));
+      parts.push("a migraine <b>"+ml.length+" of "+l.length+"</b>"+(ml.length>=2? " (~"+hrs(median(ml))+" later)":""));
+      items.push(["🔎","<b>"+esc(s)+"</b> as an early sign was followed by "+parts.join(" and by ")]);
+    });
+  }
+  /* vertigo: what came before, when it starts, how long */
+  if(verts.length>=2){
+    let pre = 0; const preSigns = {};
+    verts.forEach(v=>{
+      const t = tOf(v);
+      const before = ws.filter(w=>{ const g = t - tOf(w); return g>0 && g<=DAY; });
+      if(before.length) pre++;
+      const seen = new Set();
+      before.forEach(w=>(w.symptoms||[]).forEach(s=>seen.add(s)));
+      (v.triggers||[]).forEach(s=>seen.add(s));
+      seen.forEach(s=>preSigns[s]=(preSigns[s]||0)+1);
+    });
+    const topPre = Object.entries(preSigns).sort((a,b)=>b[1]-a[1])[0];
+    let tx = "Of <b>"+verts.length+"</b> vertigo episodes, <b>"+pre+"</b> had an early sign logged in the 24h before";
+    if(topPre) tx += "; most linked: <b>"+esc(topPre[0])+"</b> ("+topPre[1]+" of "+verts.length+", as early sign or trigger)";
+    items.push(["🌀", tx]);
+    const tod = new Array(4).fill(0);
+    verts.forEach(e=>{const h=parseDT(e.dt).getHours(); tod[h<6?0:h<12?1:h<18?2:3]++;});
+    const TODN=["overnight","in the morning","in the afternoon","in the evening"];
+    const ti = tod.indexOf(Math.max(...tod));
+    if(Math.max(...tod) >= verts.length*0.4) items.push(["🌅","Most vertigo starts <b>"+TODN[ti]+"</b>"]);
+    const vd = verts.filter(e=>e.dur!=null).map(e=>e.dur);
+    if(vd.length>=2) items.push(["⏱️","Vertigo typically lasts about <b>"+(vd.reduce((a,b)=>a+b,0)/vd.length).toFixed(1)+" hours</b>"]);
   }
   if(es.length>=1){
     const now = new Date();
@@ -949,9 +1045,9 @@ function renderInsights(){
         if(Math.abs(a-b)>=1) items.push(["📊","Attacks with <b>"+esc(stop[0])+"</b> average severity <b>"+a.toFixed(1)+"</b> vs "+b.toFixed(1)+" without"]);
       }
     }
-    // med effectiveness
+    // med effectiveness (across migraines, headaches and vertigo)
     const meff={};
-    es.forEach(e=>{ if(e.meds.length&&e.helped){ e.meds.forEach(m=>{ (meff[m]=meff[m]||[0,0]); meff[m][1]++; meff[m][0]+= e.helped==="yes"?1:e.helped==="partial"?0.5:0; }); }});
+    db.entries.filter(isAttack).forEach(e=>{ if(e.meds.length&&e.helped){ e.meds.forEach(m=>{ (meff[m]=meff[m]||[0,0]); meff[m][1]++; meff[m][0]+= e.helped==="yes"?1:e.helped==="partial"?0.5:0; }); }});
     const best = Object.entries(meff).filter(([,v])=>v[1]>=2).sort((a,b)=>b[1][0]/b[1][1]-a[1][0]/a[1][1])[0];
     if(best) items.push(["💊","<b>"+esc(best[0])+"</b> helps most — "+Math.round(100*best[1][0]/best[1][1])+"% relief across "+best[1][1]+" uses"]);
     // time of day
@@ -989,7 +1085,7 @@ function download(name, text, type){
 }
 $("csvBtn").onclick = ()=>{
   const rows = [["Date","Time","Type","Severity (1-10)","Duration (h)","Symptoms","Triggers","Medication","Meds helped","Notes"]];
-  const TYPE_CSV = {migraine:"Migraine", headache:"Headache", escalated:"Headache that became a migraine", warning:"Early sign"};
+  const TYPE_CSV = {migraine:"Migraine", headache:"Headache", escalated:"Headache that became a migraine", vertigo:"Vertigo", warning:"Early sign"};
   sorted().reverse().forEach(e=>{
     const d = parseDT(e.dt);
     rows.push([
@@ -1044,7 +1140,7 @@ $("importFile").onchange = ev=>{
 };
 
 /* ------------------------ render ------------------------ */
-function renderTrends(){ renderInsights(); chartMonthly(); chartSeverity(); chartSymptoms(); chartTriggers(); chartTod(); showLastBackup(); }
+function renderTrends(){ renderInsights(); chartMonthly(); chartSeverity(); chartVertigo(); chartSymptoms(); chartTriggers(); chartTod(); showLastBackup(); }
 function renderAll(){ renderHome(); renderHistory(); renderTrends(); }
 renderAll();
 
