@@ -129,7 +129,11 @@
 
   label.f{display:block;font-size:12.5px;font-weight:600;color:var(--ink2);margin:16px 0 8px}
   label.f:first-child{margin-top:0}
-  input[type=datetime-local],input[type=number],textarea{
+  .syncline{font-size:13.5px;line-height:1.55;margin-bottom:12px}
+  .syncline.bad{color:var(--danger)}
+  .syncstack{display:flex;flex-direction:column;gap:9px}
+  .syncstack .ghostbtn{padding:13px 10px;font-size:14px}
+  input[type=password],input[type=datetime-local],input[type=number],textarea{
     width:100%;border:1.5px solid var(--baseline);background:var(--surface2);
     color:var(--ink);border-radius:12px;padding:11px 12px;font-size:15px;font-family:inherit;
   }
@@ -250,6 +254,10 @@
       <div class="card stat"><div class="v" id="stAvgSev">–</div><div class="l">avg severity</div></div>
       <div class="card stat"><div class="v" id="stAvgMo">–</div><div class="l">avg / month</div></div>
     </div>
+    <div class="card" id="syncWarn" style="display:none">
+      <h2>BACKUP STOPPED</h2>
+      <div class="syncline" id="syncWarnMsg" style="margin:0"></div>
+    </div>
     <div class="card" id="recentCard">
       <h2>RECENT</h2>
       <div id="recentList"></div>
@@ -270,6 +278,12 @@
     <div class="card"><h2>SYMPTOMS · SHARE OF ATTACKS</h2><div id="chSymptoms"></div></div>
     <div class="card"><h2>TRIGGERS · SHARE OF ATTACKS</h2><div id="chTriggers"></div></div>
     <div class="card"><h2>TIME OF DAY</h2><div id="chTod"></div></div>
+    <div class="card">
+      <h2>AUTOMATIC BACKUP</h2>
+      <div id="syncBox"></div>
+      <div class="hint">With this on, the diary is saved away from the phone every time it changes,
+      with nothing to remember. On a new phone, paste the same code and it comes back.</div>
+    </div>
     <div class="card">
       <h2>FOR THE NEUROLOGIST</h2>
       <div class="exportrow">
@@ -364,7 +378,7 @@ function load(){
   }catch(e){}
   return {entries:[], customTriggers:[], customMeds:[], customSymptoms:[], theme:null, name:null};
 }
-function save(){ localStorage.setItem(KEY, JSON.stringify(db)); }
+function save(){ localStorage.setItem(KEY, JSON.stringify(db)); syncSoon(); }
 const triggers = () => BASE_TRIGGERS.concat(db.customTriggers);
 const meds = () => BASE_MEDS.concat(db.customMeds);
 const symptoms = () => BASE_SYMPTOMS.concat(db.customSymptoms || (db.customSymptoms=[]));
@@ -1106,6 +1120,8 @@ function backupName(){ return (db.name? db.name.toLowerCase()+"-":"")+"migraine-
 function markBackedUp(){ db.lastBackup = new Date().toISOString().slice(0,10); save(); showLastBackup(); }
 function showLastBackup(){
   const el = $("lastBackup"); if(!el) return;
+  const sy = syncState();
+  if(sy.token && sy.linked && !sy.err){ el.textContent = "Automatic backup is on."; return; }
   if(!db.entries.length){ el.textContent=""; return; }
   if(!db.lastBackup){ el.textContent = "No backup yet."; return; }
   const days = Math.floor((new Date() - new Date(db.lastBackup))/86400000);
@@ -1139,10 +1155,237 @@ $("importFile").onchange = ev=>{
   r.readAsText(f);
 };
 
+/* ------------------------ automatic backup ------------------------
+   Saves the diary to a private GitHub repository, using a code (a token limited to that one
+   repository) pasted once. One file, written a few seconds after any change. The code and the
+   bookkeeping live in their own localStorage key, never in the diary itself. */
+const SKEY = "migraine.sync";
+const SYNC_REPO = "recipe_book_backup", SYNC_FILE = "migraine/diary.json";
+const syncApi = () => localStorage.getItem("migraine.sync.api") || "https://api.github.com";
+function syncState(){ try{ return JSON.parse(localStorage.getItem(SKEY)) || {}; }catch(e){ return {}; } }
+function syncPut(st){ localStorage.setItem(SKEY, JSON.stringify(st)); }
+function hashStr(str){
+  let h = 0x811c9dc5;
+  for(let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16) + ":" + str.length;
+}
+function b64utf8(text){
+  const bytes = new TextEncoder().encode(text);
+  let bin = "";
+  for(let i = 0; i < bytes.length; i += 0x8000)
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function gh(st, method, path, body, raw){
+  const headers = {
+    "Authorization": "Bearer " + st.token,
+    "Accept": raw ? "application/vnd.github.raw+json" : "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28"
+  };
+  if(body) headers["Content-Type"] = "application/json";
+  return fetch(syncApi() + path, { method:method, headers:headers, cache:"no-store",
+                                   body: body ? JSON.stringify(body) : undefined });
+}
+function ghWhy(res){
+  if(res.status === 401) return new Error("The backup code is no longer accepted. Make a new one and paste it in again.");
+  if(res.status === 403 || res.status === 404) return new Error("The backup code cannot reach the backup space.");
+  return new Error("The backup did not go through (" + res.status + "). It will try again.");
+}
+async function ghWrite(st, path, text, sha){
+  const url = "/repos/" + st.repo + "/contents/" + path;
+  const body = { message: "diary " + new Date().toISOString().slice(0,10), content: b64utf8(text) };
+  if(sha) body.sha = sha;
+  let res = await gh(st, "PUT", url, body);
+  if(res.status === 409 || res.status === 422){      /* the file is there already, or has moved on */
+    const cur = await gh(st, "GET", url);
+    if(cur.ok){ body.sha = (await cur.json()).sha; res = await gh(st, "PUT", url, body); }
+  }
+  if(!res.ok) throw ghWhy(res);
+  return (await res.json()).content.sha;
+}
+async function syncFetch(st){
+  const res = await gh(st, "GET", "/repos/" + st.repo + "/contents/" + SYNC_FILE, null, true);
+  if(res.status === 404) return null;
+  if(!res.ok) throw ghWhy(res);
+  const d = JSON.parse(await res.text());
+  return (d && d.diary && Array.isArray(d.diary.entries)) ? d : null;
+}
+
+let syncBusy = false, syncAgain = false, syncTimer = null;
+let syncAsk = null;        /* a backup was found and the phone has entries: waiting for a choice */
+let syncMsg = "", syncBad = false, syncOffArmed = false;
+
+function syncSoon(){
+  const st = syncState();
+  if(!st.token || !st.linked) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(syncNow, 4000);
+}
+async function syncNow(){
+  const st = syncState();
+  if(!st.token || !st.linked) return;
+  if(syncBusy){ syncAgain = true; return; }
+  if(navigator.onLine === false) return;
+  syncBusy = true;
+  try{
+    const h = hashStr(JSON.stringify(db));
+    if(st.hash !== h){
+      const text = JSON.stringify({ v:1, saved: new Date().toISOString(), diary: db });
+      st.sha = await ghWrite(st, SYNC_FILE, text, st.sha);
+      st.hash = h;
+    }
+    st.at = Date.now(); st.count = db.entries.length; st.err = "";
+  }catch(e){
+    st.err = e.message || "The backup did not go through.";
+  }
+  if(syncState().token === st.token) syncPut(st);       /* not if it was turned off meanwhile */
+  syncBusy = false;
+  drawSync(); showLastBackup();
+  if(syncAgain){ syncAgain = false; syncSoon(); }
+}
+const entryKey = e => e.id || (e.dt + "|" + (e.kind || ""));
+/* "replace" swaps the diary for the saved one; "merge" adds the saved entries this phone lacks */
+function syncApply(remote, mode){
+  const d = remote.diary;
+  let n = d.entries.length;
+  if(mode === "replace"){ db = d; }
+  else{
+    const have = new Set(db.entries.map(entryKey));
+    n = 0;
+    d.entries.forEach(e => { if(!have.has(entryKey(e))){ db.entries.push(e); n++; } });
+    ["customTriggers","customMeds","customSymptoms"].forEach(k=>{
+      db[k] = db[k] || [];
+      (d[k] || []).forEach(x => { if(db[k].indexOf(x) < 0) db[k].push(x); });
+    });
+    if(!db.name && d.name) db.name = d.name;
+  }
+  save(); applyTheme(); applyName(); renderAll();
+  return n;
+}
+async function syncConnect(token){
+  syncMsg = "Checking the code\u2026"; syncBad = false; drawSync();
+  try{
+    const st = { token: token };
+    const u = await gh(st, "GET", "/user");
+    if(!u.ok) throw (u.status === 401 ? new Error("That code was not accepted. Copy the whole thing and try again.") : ghWhy(u));
+    st.repo = (await u.json()).login + "/" + SYNC_REPO;
+    const r = await gh(st, "GET", "/repos/" + st.repo);
+    if(!r.ok) throw new Error("That code cannot reach the backup space.");
+    const remote = await syncFetch(st);
+    syncMsg = "";
+    if(remote && db.entries.length){
+      syncAsk = { st: st, remote: remote };   /* never overwrite either side without asking */
+      drawSync();
+      return;
+    }
+    st.linked = true; syncPut(st);
+    if(remote){
+      const n = syncApply(remote, "replace");
+      syncMsg = "Brought back " + n + (n === 1 ? " entry." : " entries.");
+    }
+    drawSync();
+    syncNow();
+  }catch(e){
+    syncMsg = e.message || "That did not work."; syncBad = true;
+    drawSync();
+  }
+}
+function agoShort(ms){
+  const m = Math.round((Date.now() - ms) / 60000);
+  if(m < 1) return "just now";
+  if(m < 60) return m + " min ago";
+  if(m < 60 * 24) return Math.round(m / 60) + " hr ago";
+  const d = new Date(ms);
+  return "on " + d.getDate() + " " + MONTHS[d.getMonth()] + " " + d.getFullYear();
+}
+function drawSync(){
+  const box = $("syncBox");
+  if(!box) return;
+  const st = syncState();
+  const on = !!(st.token && st.linked);
+  const note = syncMsg ? '<div class="syncline' + (syncBad ? ' bad' : '') + '">' + esc(syncMsg) + '</div>' : '';
+  let h;
+  if(syncAsk){
+    const n = syncAsk.remote.diary.entries.length;
+    const when = String(syncAsk.remote.saved || "").slice(0,10);
+    h = '<div class="syncline">There is a backup already: <b>' + n + '</b> ' + (n === 1 ? "entry" : "entries")
+      + (when ? ", saved " + Number(when.slice(8,10)) + " " + MONTHS[Number(when.slice(5,7))-1] + " " + when.slice(0,4) : "") + '. This phone has <b>'
+      + db.entries.length + '</b>.</div><div class="syncstack">'
+      + '<button class="ghostbtn" id="syAskPull">Bring it back, keep what is here too</button>'
+      + '<button class="ghostbtn" id="syAskPush" style="color:var(--danger)">Replace the backup with this phone</button>'
+      + '<button class="ghostbtn" id="syAskNo">Cancel</button></div>';
+  }else if(!on){
+    let shared = "";
+    try{ shared = (JSON.parse(localStorage.getItem("recipe.sync")) || {}).token || ""; }catch(e){}
+    h = '<div class="syncline">Off. The diary is only on this phone.</div>' + note
+      + (shared ? '<button class="ghostbtn" id="syShared" style="width:100%;margin-bottom:12px">Use the same code as the recipe book</button>' : '')
+      + '<label class="f">Backup code</label>'
+      + '<input type="password" id="syToken" placeholder="Starts with github_pat_" autocomplete="off">'
+      + '<button class="ghostbtn" id="syOn" style="width:100%;margin-top:12px">Turn it on</button>';
+  }else{
+    const line = st.err ? "Stopped. " + st.err
+      : st.at ? "On. Last saved " + agoShort(st.at) + ", " + st.count + (st.count === 1 ? " entry." : " entries.")
+      : "On. Saving for the first time\u2026";
+    h = '<div class="syncline' + (st.err ? ' bad' : '') + '">' + esc(line) + '</div>' + note
+      + '<div class="exportrow"><button class="ghostbtn" id="syGo">Back up now</button>'
+      + '<button class="ghostbtn" id="syPull">Bring it back</button>'
+      + '<button class="ghostbtn" id="syOff" style="color:var(--danger)">'
+      + (syncOffArmed ? "Tap again to turn off" : "Turn it off") + '</button></div>';
+  }
+  box.innerHTML = h;
+
+  const on_ = (id, fn) => { const el = $(id); if(el) el.onclick = fn; };
+  on_("syOn", ()=>{ const v = $("syToken").value.trim(); if(v) syncConnect(v); });
+  on_("syShared", ()=>{
+    try{ syncConnect((JSON.parse(localStorage.getItem("recipe.sync")) || {}).token); }catch(e){}
+  });
+  on_("syAskNo", ()=>{ syncAsk = null; drawSync(); });
+  on_("syAskPull", ()=>{
+    const a = syncAsk; syncAsk = null;
+    a.st.linked = true; syncPut(a.st);
+    const n = syncApply(a.remote, "merge");
+    syncMsg = n ? "Added " + n + (n === 1 ? " entry" : " entries") + " from the backup." : "This phone already had them all.";
+    syncBad = false; drawSync(); syncNow();
+  });
+  on_("syAskPush", ()=>{
+    const a = syncAsk; syncAsk = null;
+    a.st.linked = true; syncPut(a.st);
+    syncMsg = ""; drawSync(); syncNow();
+  });
+  on_("syGo", async ()=>{ syncMsg = "Backing up\u2026"; syncBad = false; drawSync(); await syncNow(); syncMsg = ""; drawSync(); });
+  on_("syPull", async ()=>{
+    syncMsg = "Looking\u2026"; syncBad = false; drawSync();
+    try{
+      const remote = await syncFetch(syncState());
+      if(!remote){ syncMsg = "There is nothing saved yet."; }
+      else{
+        const n = syncApply(remote, "merge");
+        syncMsg = n ? "Added " + n + (n === 1 ? " entry" : " entries") + " from the backup." : "Nothing was missing.";
+      }
+    }catch(e){ syncMsg = e.message || "That did not work."; syncBad = true; }
+    drawSync();
+  });
+  on_("syOff", ()=>{
+    if(!syncOffArmed){ syncOffArmed = true; drawSync(); setTimeout(()=>{ syncOffArmed = false; drawSync(); }, 4000); return; }
+    syncOffArmed = false; syncMsg = "";
+    localStorage.removeItem(SKEY);
+    drawSync(); showLastBackup();
+  });
+
+  const warn = $("syncWarn");
+  if(warn){
+    warn.style.display = (on && st.err) ? "" : "none";
+    $("syncWarnMsg").textContent = (st.err || "") + " Until it is fixed, use Share backup on the Trends page.";
+  }
+}
+
 /* ------------------------ render ------------------------ */
 function renderTrends(){ renderInsights(); chartMonthly(); chartSeverity(); chartVertigo(); chartSymptoms(); chartTriggers(); chartTod(); showLastBackup(); }
 function renderAll(){ renderHome(); renderHistory(); renderTrends(); }
 renderAll();
+drawSync(); syncSoon();
+document.addEventListener("visibilitychange", ()=>{ if(document.visibilityState === "visible") syncSoon(); });
+window.addEventListener("online", syncSoon);
 
 /* ------------------------ PWA ------------------------ */
 if("serviceWorker" in navigator && location.protocol==="https:"){
