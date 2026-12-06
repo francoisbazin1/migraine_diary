@@ -133,7 +133,16 @@
   .syncline.bad{color:var(--danger)}
   .syncstack{display:flex;flex-direction:column;gap:9px}
   .syncstack .ghostbtn{padding:13px 10px;font-size:14px}
-  input[type=password],input[type=datetime-local],input[type=number],textarea{
+  .ask{position:fixed;inset:0;z-index:80;background:rgba(30,8,18,.5);display:none;
+    align-items:center;justify-content:center;padding:22px}
+  .ask.open{display:flex}
+  .askbox{background:var(--surface);border-radius:20px;padding:20px 18px 16px;width:100%;
+    max-width:380px;box-shadow:0 12px 40px rgba(0,0,0,.3)}
+  .askbox h3{font-size:17px;margin-bottom:8px}
+  .askbox .msg{font-size:14px;line-height:1.55;color:var(--ink2);margin-bottom:14px}
+  .askbtns{display:flex;gap:10px;margin-top:16px}
+  .askbtns button{flex:1;margin:0;padding:14px 10px;font-size:15px}
+  input[type=text],input[type=password],input[type=datetime-local],input[type=number],textarea{
     width:100%;border:1.5px solid var(--baseline);background:var(--surface2);
     color:var(--ink);border-radius:12px;padding:11px 12px;font-size:15px;font-family:inherit;
   }
@@ -349,6 +358,15 @@
 </div>
 
 <div class="tt" id="tt"></div>
+<div class="ask" id="ask"><div class="askbox">
+  <h3 id="askTitle"></h3>
+  <div class="msg" id="askMsg"></div>
+  <input type="text" id="askIn" autocomplete="off">
+  <div class="askbtns">
+    <button class="ghostbtn" id="askNo">Cancel</button>
+    <button class="bigbtn" id="askOk">OK</button>
+  </div>
+</div></div>
 
 <script>
 "use strict";
@@ -407,8 +425,9 @@ function applyName(){
   $("subGreet").textContent = db.name ? "Gentle tracking, better answers" : "Tap the title to add your name";
   document.title = db.name ? db.name+"’s Migraine Diary" : "Migraine Diary";
 }
-$("appTitle").onclick = ()=>{
-  const n = prompt("Whose diary is this? (first name — stays on this phone)", db.name||"");
+$("appTitle").onclick = async ()=>{
+  const n = await ask({ title:"Whose diary is this?", msg:"First name. It stays on this phone.",
+                        input:{ value: db.name||"", placeholder:"Name" }, ok:"Save" });
   if(n!==null){ db.name = n.trim()||null; save(); applyName(); }
 };
 applyName();
@@ -446,6 +465,35 @@ document.querySelectorAll("nav button").forEach(b=>{
     if(b.dataset.tab==="trends") renderTrends();
   };
 });
+
+/* ------------------------ our own question panel ------------------------
+   In place of the browser's prompt, confirm and alert, which show the site address.
+   With `input` it resolves to the typed text, or null on Cancel. Without, to true or false. */
+function ask(o){
+  return new Promise(res=>{
+    const box = $("ask"), inp = $("askIn"), ok = $("askOk"), no = $("askNo");
+    $("askTitle").textContent = o.title || "";
+    $("askMsg").textContent = o.msg || "";
+    $("askMsg").style.display = o.msg ? "" : "none";
+    inp.style.display = o.input ? "" : "none";
+    if(o.input){ inp.value = o.input.value || ""; inp.placeholder = o.input.placeholder || ""; }
+    ok.textContent = o.ok || "OK";
+    ok.style.background = o.danger ? "var(--danger)" : "";
+    no.style.display = o.cancel === null ? "none" : "";
+    no.textContent = o.cancel || "Cancel";
+    const done = v => {
+      box.classList.remove("open");
+      ok.onclick = no.onclick = box.onclick = inp.onkeydown = null;
+      res(v);
+    };
+    ok.onclick = () => done(o.input ? inp.value : true);
+    no.onclick = () => done(o.input ? null : false);
+    box.onclick = e => { if(e.target === box) done(o.input ? null : false); };
+    inp.onkeydown = e => { if(e.key === "Enter") done(inp.value); };
+    box.classList.add("open");
+    if(o.input) setTimeout(()=>inp.focus(), 60);
+  });
+}
 
 /* ------------------------ entry sheet ------------------------ */
 let editingId = null;
@@ -546,10 +594,19 @@ function medRow(items){
   });
   const a = document.createElement("button");
   a.type="button"; a.className="chip add"; a.textContent="+ add";
-  a.onclick = ()=>{
-    const t = prompt("New medication:"); if(t && t.trim()){ db.customMeds.push(t.trim()); save(); drawSheet(); }
+  a.onclick = async ()=>{
+    const t = await ask({ title:"New medication", input:{ placeholder:"Name" }, ok:"Add" }); if(t && t.trim()){ db.customMeds.push(t.trim()); save(); keepTyped(); drawSheet(); }
   };
   el.appendChild(a);
+}
+/* redrawing the form reads from fState, so anything typed has to be put there first */
+function keepTyped(){
+  if(!fState) return;
+  fState.notes = $("fNotes").value;
+  const d = $("fDur").value;
+  fState.dur = d === "" ? null : Math.max(0, parseFloat(d));
+  const day = $("fDay").value === "other" ? ($("fDateOther").value || fState.dt.slice(0,10)) : $("fDay").value;
+  if(day && $("fTime").value) fState.dt = day + "T" + $("fTime").value;
 }
 function drawSheet(){
   kindRow();
@@ -557,11 +614,11 @@ function drawSheet(){
   sevRow();
   /* include the entry's own values even if they're no longer in the base lists */
   const uniq = (a,b)=>a.concat(b.filter(x=>!a.includes(x)));
-  chipRow($("fSymptoms"), uniq(symptoms(), fState.symptoms), fState.symptoms, true, ()=>{
-    const t = prompt("New symptom:"); if(t && t.trim()){ db.customSymptoms.push(t.trim()); save(); drawSheet(); }
+  chipRow($("fSymptoms"), uniq(symptoms(), fState.symptoms), fState.symptoms, true, async ()=>{
+    const t = await ask({ title:"New symptom", input:{ placeholder:"Name" }, ok:"Add" }); if(t && t.trim()){ db.customSymptoms.push(t.trim()); save(); keepTyped(); drawSheet(); }
   });
-  chipRow($("fTriggers"), uniq(triggers(), fState.triggers), fState.triggers, true, ()=>{
-    const t = prompt("New trigger:"); if(t && t.trim()){ db.customTriggers.push(t.trim()); save(); drawSheet(); }
+  chipRow($("fTriggers"), uniq(triggers(), fState.triggers), fState.triggers, true, async ()=>{
+    const t = await ask({ title:"New trigger", input:{ placeholder:"Name" }, ok:"Add" }); if(t && t.trim()){ db.customTriggers.push(t.trim()); save(); keepTyped(); drawSheet(); }
   });
   medRow(uniq(meds(), Object.keys(fState.medCounts)));
   chipRow($("fHelped"), HELPED, fState.helpedArr, false);
@@ -611,9 +668,9 @@ $("saveBtn").onclick = ()=>{
   else db.entries.push(e);
   save(); closeSheet(); renderAll();
 };
-$("deleteBtn").onclick = ()=>{
+$("deleteBtn").onclick = async ()=>{
   if(!editingId) return;
-  if(confirm("Delete this entry?")){
+  if(await ask({ title:"Delete this entry?", msg:"You cannot undo this.", ok:"Delete", danger:true })){
     db.entries = db.entries.filter(x=>x.id!==editingId);
     save(); closeSheet(); renderAll();
   }
@@ -1135,21 +1192,24 @@ $("shareBtn").onclick = async ()=>{
     catch(e){ /* user cancelled the share sheet */ }
   }else{
     download(backupName(), JSON.stringify(db,null,1), "application/json"); markBackedUp();
-    alert("Sharing isn't available in this browser, so the backup was downloaded instead — attach it to an email to keep it safe.");
+    ask({ title:"Saved to your downloads", cancel:null,
+          msg:"Sharing is not available in this browser, so the backup was downloaded instead. Attach it to an email to keep it safe." });
   }
 };
 $("importBtn").onclick = ()=> $("importFile").click();
 $("importFile").onchange = ev=>{
   const f = ev.target.files[0]; if(!f) return;
   const r = new FileReader();
-  r.onload = ()=>{
+  r.onload = async ()=>{
     try{
       const d = JSON.parse(r.result);
       if(!d || !Array.isArray(d.entries)) throw 0;
-      if(confirm("Replace current data with this backup ("+d.entries.length+" entries)?")){
+      if(await ask({ title:"Replace the diary?", ok:"Replace", danger:true,
+            msg:"This backup has " + d.entries.length + (d.entries.length === 1 ? " entry" : " entries")
+              + ". It will replace everything on this phone." })){
         db = d; save(); applyTheme(); renderAll();
       }
-    }catch(e){ alert("That file doesn't look like a valid backup."); }
+    }catch(e){ ask({ title:"That did not work", msg:"That file is not a diary backup.", cancel:null }); }
     ev.target.value = "";
   };
   r.readAsText(f);
