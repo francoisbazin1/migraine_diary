@@ -53,6 +53,57 @@
     --ring:rgba(255,230,240,.10);
     --shadow:0 6px 24px rgba(0,0,0,.35);
   }
+  [data-colour]{
+    --bg:hsl(var(--h) 45% 96.5%);
+    --surface2:hsl(var(--h) 50% 98%);
+    --ink:hsl(var(--h) 45% 15%);
+    --ink2:hsl(var(--h) 18% 42%);
+    --muted:hsl(var(--h) 14% 60%);
+    --grid:hsl(var(--h) 32% 91%);
+    --baseline:hsl(var(--h) 26% 82%);
+    --accent:hsl(var(--h) var(--as) var(--al));
+    --series:hsl(var(--h) 58% 56%);
+    --series-soft:hsl(var(--h) 62% 84%);
+    --chip:hsl(var(--h) 50% 94%);
+    --chip-ink:hsl(var(--h) 40% 32%);
+    --chip-on:var(--accent);
+  }
+  [data-colour][data-theme="dark"]{
+    --bg:hsl(var(--h) 28% 8%);
+    --surface:hsl(var(--h) 26% 13%);
+    --surface2:hsl(var(--h) 26% 16%);
+    --ink:hsl(var(--h) 60% 95%);
+    --ink2:hsl(var(--h) 28% 72%);
+    --muted:hsl(var(--h) 14% 55%);
+    --grid:hsl(var(--h) 26% 20%);
+    --baseline:hsl(var(--h) 25% 28%);
+    --accent:hsl(var(--h) 72% 67%);
+    --accent-ink:hsl(var(--h) 60% 12%);
+    --series:hsl(var(--h) 72% 67%);
+    --series-soft:hsl(var(--h) 34% 42%);
+    --chip:hsl(var(--h) 30% 18%);
+    --chip-ink:hsl(var(--h) 45% 81%);
+    --chip-on:var(--accent);
+    --chip-on-ink:hsl(var(--h) 60% 12%);
+  }
+  [data-colour="blue"]  { --h:212; --as:58%; --al:44%; }
+  [data-colour="green"] { --h:152; --as:48%; --al:32%; }
+  [data-colour="teal"]  { --h:186; --as:62%; --al:31%; }
+  [data-colour="purple"]{ --h:266; --as:42%; --al:50%; }
+  [data-colour="red"]   { --h:356; --as:60%; --al:45%; }
+  [data-colour="orange"]{ --h:22;  --as:63%; --al:42%; }
+  .lg0{stop-color:#e57ba0} .lg1{stop-color:#b93a68} .lgdot{fill:#ffd9e6}
+  [data-colour] .lg0{stop-color:hsl(var(--h) 72% 67%)}
+  [data-colour] .lg1{stop-color:hsl(var(--h) var(--as) var(--al))}
+  [data-colour] .lgdot{fill:hsl(var(--h) 100% 92%)}
+  .swatches{display:flex;flex-wrap:wrap;gap:10px}
+  .swatch{
+    border:none;cursor:pointer;font-family:inherit;background:var(--chip);color:var(--chip-ink);
+    font-size:13.5px;font-weight:600;padding:8px 14px 8px 9px;border-radius:999px;
+    display:flex;align-items:center;gap:8px;
+  }
+  .swatch i{width:20px;height:20px;border-radius:50%;display:block}
+  .swatch.on{box-shadow:inset 0 0 0 2px var(--accent);color:var(--ink)}
   *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
   html,body{height:100%}
   body{
@@ -233,13 +284,13 @@
 <header>
   <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
     <defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#e57ba0"/><stop offset="1" stop-color="#b93a68"/>
+      <stop offset="0" class="lg0"/><stop offset="1" class="lg1"/>
     </linearGradient></defs>
     <rect x="2" y="2" width="60" height="60" rx="18" fill="url(#lg)"/>
     <g fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round">
       <path d="M14 38 L24 38 L28 26 L34 46 L38 33 L42 38 L50 38"/>
     </g>
-    <circle cx="50" cy="20" r="5" fill="#ffd9e6"/>
+    <circle cx="50" cy="20" r="5" class="lgdot"/>
   </svg>
   <h1 id="appTitle" title="Tap to personalise">Migraine Diary<small id="subGreet">Gentle tracking, better answers</small></h1>
   <button class="iconbtn" id="themeBtn" title="Light / dark">🌙</button>
@@ -287,6 +338,10 @@
     <div class="card"><h2>SYMPTOMS · SHARE OF ATTACKS</h2><div id="chSymptoms"></div></div>
     <div class="card"><h2>TRIGGERS · SHARE OF ATTACKS</h2><div id="chTriggers"></div></div>
     <div class="card"><h2>TIME OF DAY</h2><div id="chTod"></div></div>
+    <div class="card">
+      <h2>COLOUR</h2>
+      <div class="swatches" id="swatches"></div>
+    </div>
     <div class="card">
       <h2>AUTOMATIC BACKUP</h2>
       <div id="syncBox"></div>
@@ -402,12 +457,37 @@ const meds = () => BASE_MEDS.concat(db.customMeds);
 const symptoms = () => BASE_SYMPTOMS.concat(db.customSymptoms || (db.customSymptoms=[]));
 
 /* ------------------------ theme ------------------------ */
+/* name, label, hue, and the swatch colour. Pink is the diary's own palette and the default. */
+const COLOURS = [["pink","Pink",340,"#c2436c"],["blue","Blue",212,"hsl(212 58% 44%)"],
+                 ["green","Green",152,"hsl(152 48% 32%)"],["teal","Teal",186,"hsl(186 62% 31%)"],
+                 ["purple","Purple",266,"hsl(266 42% 50%)"],["red","Red",356,"hsl(356 60% 45%)"],
+                 ["orange","Orange",22,"hsl(22 63% 42%)"]];
+const colourNow = () => (COLOURS.find(c => c[0] === db.colour) || COLOURS[0]);
+function drawSwatches(){
+  const el = document.getElementById("swatches");
+  if(!el) return;
+  el.innerHTML = "";
+  const cur = colourNow()[0];
+  COLOURS.forEach(c=>{
+    const b = document.createElement("button");
+    b.className = "swatch" + (cur === c[0] ? " on" : "");
+    b.innerHTML = '<i style="background:' + c[3] + '"></i>' + c[1];
+    b.onclick = ()=>{ db.colour = c[0]; save(); applyTheme(); renderAll(); };
+    el.appendChild(b);
+  });
+}
 function applyTheme(){
   const dark = db.theme ? db.theme==="dark"
              : matchMedia("(prefers-color-scheme: dark)").matches;
   document.documentElement.dataset.theme = dark ? "dark" : "light";
+  const col = colourNow()[0];
+  if(col === "pink") delete document.documentElement.dataset.colour;
+  else document.documentElement.dataset.colour = col;
   document.getElementById("themeBtn").textContent = dark ? "☀️" : "🌙";
-  document.getElementById("metaTheme").content = dark ? "#171017" : "#faf1f5";
+  /* the phone's own bar at the top takes the page colour */
+  document.getElementById("metaTheme").content =
+    getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+  drawSwatches();
 }
 document.getElementById("themeBtn").onclick = () => {
   const cur = document.documentElement.dataset.theme;
@@ -447,10 +527,26 @@ const SEV_LIGHT = ["#e57ba0","#d55181","#b93a68","#93264d","#6d1533"];
 const SEV_DARK  = ["#f2b8cb","#e57ba0","#d55181","#b93a68","#93264d"];
 function sevStep(sev){ return Math.min(4, Math.floor((Math.max(1,Math.min(10,sev))-1)/2)); }
 function isDark(){ return document.documentElement.dataset.theme==="dark"; }
-function sevColor(sev){ return (isDark()? SEV_DARK : SEV_LIGHT)[sevStep(sev)]; }
+const SEV_L_LIGHT = [69, 58, 47, 36, 25], SEV_L_DARK = [84, 69, 58, 47, 36];
+function sevColor(sev){
+  const c = colourNow(), i = sevStep(sev);
+  if(c[0] === "pink") return (isDark()? SEV_DARK : SEV_LIGHT)[i];
+  return "hsl(" + c[2] + " 60% " + (isDark()? SEV_L_DARK : SEV_L_LIGHT)[i] + "%)";
+}
+/* how bright a hue reads at a given depth, 0 black to 1 white: green is brighter than blue */
+function hslLum(h, s, l){
+  s /= 100; l /= 100;
+  const a = s * Math.min(l, 1 - l);
+  const f = n => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  const lin = v => v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4);
+  return .2126 * lin(f(0)) + .7152 * lin(f(8)) + .0722 * lin(f(4));
+}
 function sevInk(sev){
-  const i = sevStep(sev);
-  return (isDark()? i<=2 : i<=1) ? "#33141f" : "#ffffff";
+  const i = sevStep(sev), c = colourNow();
+  if(c[0] === "pink") return (isDark()? i<=2 : i<=1) ? "#33141f" : "#ffffff";
+  /* whichever of dark or white text stands out more on that step */
+  const L = hslLum(c[2], 60, (isDark()? SEV_L_DARK : SEV_L_LIGHT)[i]);
+  return (L + .05) / .06 > 1.05 / (L + .05) ? "#1b1418" : "#ffffff";
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function sorted(){ return db.entries.slice().sort((a,b)=> a.dt<b.dt?1:-1); }
